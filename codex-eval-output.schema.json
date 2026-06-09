@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "total_score",
+    "scores",
+    "summary",
+    "met_requirements",
+    "missed_requirements",
+    "bugs_or_risks",
+    "efficiency_notes",
+    "compression_loss_notes",
+    "recommended_verification",
+    "verdict"
+  ],
+  "properties": {
+    "total_score": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000
+    },
+    "scores": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirementAlignment",
+        "functionalCompleteness",
+        "applicationQuality",
+        "correctnessAndBugs",
+        "efficiency",
+        "maintainability",
+        "compressionFidelity"
+      ],
+      "properties": {
+        "requirementAlignment": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "functionalCompleteness": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 180
+        },
+        "applicationQuality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 150
+        },
+        "correctnessAndBugs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 150
+        },
+        "efficiency": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 90
+        },
+        "maintainability": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 80
+        },
+        "compressionFidelity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        }
+      }
+    },
+    "summary": {
+      "type": "string"
+    },
+    "met_requirements": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "missed_requirements": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "bugs_or_risks": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "efficiency_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "compression_loss_notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "recommended_verification": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "verdict": {
+      "type": "string",
+      "enum": ["pass", "borderline", "fail"]
+    }
+  }
+}

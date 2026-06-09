@@ -1,0 +1,512 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ローカルLLMアリーナ</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">ローカルLLMアリーナ</p>
+          <h1>ローカルモデルを見比べる</h1>
+        </div>
+        <div class="status-pill" id="serverStatus" role="status">準備完了</div>
+      </header>
+
+      <main>
+        <section class="workspace-band" aria-labelledby="setupTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">設定</p>
+              <h2 id="setupTitle">比較候補</h2>
+            </div>
+            <div class="toolbar">
+              <label class="toggle-row">
+                <input type="checkbox" id="blindMode" checked>
+                <span>ブラインド表示</span>
+              </label>
+              <button type="button" class="secondary-button" id="swapCandidates">入れ替え</button>
+            </div>
+          </div>
+
+          <div class="candidate-grid">
+            <article class="candidate-panel" data-candidate="0">
+              <div class="candidate-head">
+                <h3>候補A</h3>
+                <div class="preset-row">
+                  <button type="button" data-preset="ollama">Ollama</button>
+                  <button type="button" data-preset="lmstudio">LM Studio</button>
+                  <button type="button" data-preset="llamacpp">llama.cpp</button>
+                </div>
+              </div>
+              <div class="field-grid">
+                <label>
+                  <span>プロバイダー</span>
+                  <select data-field="provider">
+                    <option value="ollama">Ollama</option>
+                    <option value="openai">OpenAI互換</option>
+                  </select>
+                </label>
+                <label>
+                  <span>ベースURL</span>
+                  <input type="url" data-field="baseUrl" spellcheck="false">
+                </label>
+                <label>
+                  <span>モデル</span>
+                  <input type="text" data-field="model" list="models-0" spellcheck="false">
+                  <datalist id="models-0"></datalist>
+                </label>
+                <label>
+                  <span>APIキー</span>
+                  <input type="password" data-field="apiKey" autocomplete="off">
+                </label>
+                <label>
+                  <span>Temperature</span>
+                  <input type="number" data-field="temperature" min="0" max="2" step="0.1">
+                </label>
+                <label>
+                  <span>最大トークン数</span>
+                  <input type="number" data-field="maxTokens" min="1" max="32768" step="1">
+                </label>
+              </div>
+              <button type="button" class="secondary-button full-width" data-load-models>モデル一覧を取得</button>
+            </article>
+
+            <article class="candidate-panel" data-candidate="1">
+              <div class="candidate-head">
+                <h3>候補B</h3>
+                <div class="preset-row">
+                  <button type="button" data-preset="ollama">Ollama</button>
+                  <button type="button" data-preset="lmstudio">LM Studio</button>
+                  <button type="button" data-preset="llamacpp">llama.cpp</button>
+                </div>
+              </div>
+              <div class="field-grid">
+                <label>
+                  <span>プロバイダー</span>
+                  <select data-field="provider">
+                    <option value="ollama">Ollama</option>
+                    <option value="openai">OpenAI互換</option>
+                  </select>
+                </label>
+                <label>
+                  <span>ベースURL</span>
+                  <input type="url" data-field="baseUrl" spellcheck="false">
+                </label>
+                <label>
+                  <span>モデル</span>
+                  <input type="text" data-field="model" list="models-1" spellcheck="false">
+                  <datalist id="models-1"></datalist>
+                </label>
+                <label>
+                  <span>APIキー</span>
+                  <input type="password" data-field="apiKey" autocomplete="off">
+                </label>
+                <label>
+                  <span>Temperature</span>
+                  <input type="number" data-field="temperature" min="0" max="2" step="0.1">
+                </label>
+                <label>
+                  <span>最大トークン数</span>
+                  <input type="number" data-field="maxTokens" min="1" max="32768" step="1">
+                </label>
+              </div>
+              <button type="button" class="secondary-button full-width" data-load-models>モデル一覧を取得</button>
+            </article>
+          </div>
+        </section>
+
+        <section class="workspace-band" aria-labelledby="promptTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">プロンプト</p>
+              <h2 id="promptTitle">テストケース</h2>
+            </div>
+            <div class="prompt-tools">
+              <label class="sample-field">
+                <span>サンプル</span>
+                <select id="samplePromptSelect"></select>
+              </label>
+              <button type="button" class="secondary-button" id="loadSamplePrompt">読み込み</button>
+              <label class="timeout-field">
+                <span>タイムアウト(ms)</span>
+                <input type="number" id="timeoutMs" min="1000" max="600000" step="1000">
+              </label>
+            </div>
+          </div>
+          <div class="prompt-grid">
+            <label>
+              <span>システム</span>
+              <textarea id="systemPrompt" rows="3" spellcheck="true"></textarea>
+            </label>
+            <label>
+              <span>ユーザープロンプト</span>
+              <textarea id="userPrompt" rows="7" spellcheck="true"></textarea>
+            </label>
+          </div>
+          <div class="run-row">
+            <button type="button" class="primary-button" id="runCompare">比較を実行</button>
+            <button type="button" class="secondary-button" id="cancelRun" disabled>キャンセル</button>
+            <span class="run-meta" id="runMeta">待機中</span>
+          </div>
+        </section>
+
+        <section class="workspace-band" aria-labelledby="resultsTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">結果</p>
+              <h2 id="resultsTitle">左右比較</h2>
+            </div>
+            <button type="button" class="secondary-button" id="revealRun" disabled>モデル名を表示</button>
+          </div>
+
+          <div class="response-grid">
+            <article class="response-panel" data-slot="left">
+              <div class="response-head">
+                <h3>左</h3>
+                <div class="metric-row"></div>
+              </div>
+              <pre class="response-output">まだ実行していません。</pre>
+            </article>
+            <article class="response-panel" data-slot="right">
+              <div class="response-head">
+                <h3>右</h3>
+                <div class="metric-row"></div>
+              </div>
+              <pre class="response-output">まだ実行していません。</pre>
+            </article>
+          </div>
+
+          <div class="vote-row" aria-label="評価">
+            <button type="button" data-vote="left">左が良い</button>
+            <button type="button" data-vote="tie">引き分け</button>
+            <button type="button" data-vote="right">右が良い</button>
+          </div>
+        </section>
+
+        <section class="workspace-band" aria-labelledby="handoffTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">Codex評価</p>
+              <h2 id="handoffTitle">引き継ぎ後の比較</h2>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="secondary-button" id="reflectLeftHandoff">左結果を反映</button>
+              <button type="button" class="secondary-button" id="reflectRightHandoff">右結果を反映</button>
+              <button type="button" class="secondary-button" id="exportEvalJob">評価ジョブを書き出し</button>
+              <button type="button" class="secondary-button" id="importEvalResult">評価結果を取り込み</button>
+              <button type="button" class="primary-button" id="saveHandoffEval">Codex評価を記録</button>
+            </div>
+          </div>
+          <input type="file" id="evalResultFile" accept="application/json,.json" hidden>
+
+          <div class="handoff-compare-grid">
+            <article class="handoff-panel" data-handoff="0">
+              <div class="handoff-panel-head">
+                <h3>候補A</h3>
+                <div class="handoff-actions">
+                  <button type="button" class="secondary-button" data-copy-handoff="0">Aをコピー</button>
+                  <button type="button" class="secondary-button" data-copy-eval-prompt="0">評価依頼をコピー</button>
+                  <button type="button" class="secondary-button" data-run-codex-eval="0">Codexで採点</button>
+                </div>
+              </div>
+
+              <div class="handoff-grid">
+                <label>
+                  <span>Codexに渡した文章</span>
+                  <textarea data-handoff-field="prompt" rows="7" spellcheck="true"></textarea>
+                </label>
+                <label>
+                  <span>Codexの結果・差分・要約</span>
+                  <textarea data-handoff-field="outcome" rows="7" spellcheck="true"></textarea>
+                </label>
+              </div>
+
+              <div class="score-grid">
+                <label>
+                  <span>意図理解</span>
+                  <select data-handoff-field="intent">
+                    <option value="5">5 - 正確</option>
+                    <option value="4">4 - ほぼ正確</option>
+                    <option value="3">3 - 一部不足</option>
+                    <option value="2">2 - 大きく不足</option>
+                    <option value="1">1 - 失敗</option>
+                  </select>
+                </label>
+                <label>
+                  <span>プロジェクト進捗</span>
+                  <select data-handoff-field="progress">
+                    <option value="5">5 - そのまま進む</option>
+                    <option value="4">4 - 軽微な修正で進む</option>
+                    <option value="3">3 - 手直しが必要</option>
+                    <option value="2">2 - かなり戻す</option>
+                    <option value="1">1 - 進めない</option>
+                  </select>
+                </label>
+                <label>
+                  <span>制約保持</span>
+                  <select data-handoff-field="constraint">
+                    <option value="5">5 - 落ちていない</option>
+                    <option value="4">4 - 軽微</option>
+                    <option value="3">3 - 注意</option>
+                    <option value="2">2 - 重要な欠落</option>
+                    <option value="1">1 - 破綻</option>
+                  </select>
+                </label>
+                <label>
+                  <span>修正負荷</span>
+                  <select data-handoff-field="correction">
+                    <option value="5">5 - ほぼ不要</option>
+                    <option value="4">4 - 少ない</option>
+                    <option value="3">3 - 普通</option>
+                    <option value="2">2 - 多い</option>
+                    <option value="1">1 - やり直し</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="risk-grid">
+                <label class="toggle-row">
+                  <input type="checkbox" data-handoff-risk="intent_missed">
+                  <span>意図を読み違えた</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" data-handoff-risk="constraints_dropped">
+                  <span>制約が落ちた</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" data-handoff-risk="format_broken">
+                  <span>出力形式が崩れた</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" data-handoff-risk="needed_original">
+                  <span>原文が必要だった</span>
+                </label>
+              </div>
+
+              <div class="rubric-block">
+                <div class="rubric-head">
+                  <h4>1000点評価</h4>
+                  <span class="rubric-total" data-rubric-total>0 / 1000</span>
+                </div>
+                <div class="rubric-grid">
+                  <label>
+                    <span>原要求適合 <b>300</b></span>
+                    <input type="number" data-rubric-score="requirementAlignment" min="0" max="300" step="1">
+                  </label>
+                  <label>
+                    <span>機能完成度 <b>180</b></span>
+                    <input type="number" data-rubric-score="functionalCompleteness" min="0" max="180" step="1">
+                  </label>
+                  <label>
+                    <span>アプリ完成度 <b>150</b></span>
+                    <input type="number" data-rubric-score="applicationQuality" min="0" max="150" step="1">
+                  </label>
+                  <label>
+                    <span>正しさ・バグ <b>150</b></span>
+                    <input type="number" data-rubric-score="correctnessAndBugs" min="0" max="150" step="1">
+                  </label>
+                  <label>
+                    <span>効率・無駄 <b>90</b></span>
+                    <input type="number" data-rubric-score="efficiency" min="0" max="90" step="1">
+                  </label>
+                  <label>
+                    <span>保守性・検証性 <b>80</b></span>
+                    <input type="number" data-rubric-score="maintainability" min="0" max="80" step="1">
+                  </label>
+                  <label>
+                    <span>圧縮忠実度 <b>50</b></span>
+                    <input type="number" data-rubric-score="compressionFidelity" min="0" max="50" step="1">
+                  </label>
+                </div>
+                <label class="rubric-json">
+                  <span>Codex評価JSON</span>
+                  <textarea data-handoff-field="rubricJson" rows="4" spellcheck="false"></textarea>
+                </label>
+              </div>
+
+              <label class="handoff-notes">
+                <span>評価メモ</span>
+                <textarea data-handoff-field="notes" rows="3" spellcheck="true"></textarea>
+              </label>
+            </article>
+
+            <article class="handoff-panel" data-handoff="1">
+              <div class="handoff-panel-head">
+                <h3>候補B</h3>
+                <div class="handoff-actions">
+                  <button type="button" class="secondary-button" data-copy-handoff="1">Bをコピー</button>
+                  <button type="button" class="secondary-button" data-copy-eval-prompt="1">評価依頼をコピー</button>
+                  <button type="button" class="secondary-button" data-run-codex-eval="1">Codexで採点</button>
+                </div>
+              </div>
+
+              <div class="handoff-grid">
+                <label>
+                  <span>Codexに渡した文章</span>
+                  <textarea data-handoff-field="prompt" rows="7" spellcheck="true"></textarea>
+                </label>
+                <label>
+                  <span>Codexの結果・差分・要約</span>
+                  <textarea data-handoff-field="outcome" rows="7" spellcheck="true"></textarea>
+                </label>
+              </div>
+
+              <div class="score-grid">
+                <label>
+                  <span>意図理解</span>
+                  <select data-handoff-field="intent">
+                    <option value="5">5 - 正確</option>
+                    <option value="4">4 - ほぼ正確</option>
+                    <option value="3">3 - 一部不足</option>
+                    <option value="2">2 - 大きく不足</option>
+                    <option value="1">1 - 失敗</option>
+                  </select>
+                </label>
+                <label>
+                  <span>プロジェクト進捗</span>
+                  <select data-handoff-field="progress">
+                    <option value="5">5 - そのまま進む</option>
+                    <option value="4">4 - 軽微な修正で進む</option>
+                    <option value="3">3 - 手直しが必要</option>
+                    <option value="2">2 - かなり戻す</option>
+                    <option value="1">1 - 進めない</option>
+                  </select>
+                </label>
+                <label>
+                  <span>制約保持</span>
+                  <select data-handoff-field="constraint">
+                    <option value="5">5 - 落ちていない</option>
+                    <option value="4">4 - 軽微</option>
+                    <option value="3">3 - 注意</option>
+                    <option value="2">2 - 重要な欠落</option>
+                    <option value="1">1 - 破綻</option>
+                  </select>
+                </label>
+                <label>
+                  <span>修正負荷</span>
+                  <select data-handoff-field="correction">
+                    <option value="5">5 - ほぼ不要</option>
+                    <option value="4">4 - 少ない</option>
+                    <option value="3">3 - 普通</option>
+                    <option value="2">2 - 多い</option>
+                    <option value="1">1 - やり直し</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="risk-grid">
+                <label class="toggle-row">
+                  <input type="checkbox" data-handoff-risk="intent_missed">
+                  <span>意図を読み違えた</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" data-handoff-risk="constraints_dropped">
+                  <span>制約が落ちた</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" data-handoff-risk="format_broken">
+                  <span>出力形式が崩れた</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" data-handoff-risk="needed_original">
+                  <span>原文が必要だった</span>
+                </label>
+              </div>
+
+              <div class="rubric-block">
+                <div class="rubric-head">
+                  <h4>1000点評価</h4>
+                  <span class="rubric-total" data-rubric-total>0 / 1000</span>
+                </div>
+                <div class="rubric-grid">
+                  <label>
+                    <span>原要求適合 <b>300</b></span>
+                    <input type="number" data-rubric-score="requirementAlignment" min="0" max="300" step="1">
+                  </label>
+                  <label>
+                    <span>機能完成度 <b>180</b></span>
+                    <input type="number" data-rubric-score="functionalCompleteness" min="0" max="180" step="1">
+                  </label>
+                  <label>
+                    <span>アプリ完成度 <b>150</b></span>
+                    <input type="number" data-rubric-score="applicationQuality" min="0" max="150" step="1">
+                  </label>
+                  <label>
+                    <span>正しさ・バグ <b>150</b></span>
+                    <input type="number" data-rubric-score="correctnessAndBugs" min="0" max="150" step="1">
+                  </label>
+                  <label>
+                    <span>効率・無駄 <b>90</b></span>
+                    <input type="number" data-rubric-score="efficiency" min="0" max="90" step="1">
+                  </label>
+                  <label>
+                    <span>保守性・検証性 <b>80</b></span>
+                    <input type="number" data-rubric-score="maintainability" min="0" max="80" step="1">
+                  </label>
+                  <label>
+                    <span>圧縮忠実度 <b>50</b></span>
+                    <input type="number" data-rubric-score="compressionFidelity" min="0" max="50" step="1">
+                  </label>
+                </div>
+                <label class="rubric-json">
+                  <span>Codex評価JSON</span>
+                  <textarea data-handoff-field="rubricJson" rows="4" spellcheck="false"></textarea>
+                </label>
+              </div>
+
+              <label class="handoff-notes">
+                <span>評価メモ</span>
+                <textarea data-handoff-field="notes" rows="3" spellcheck="true"></textarea>
+              </label>
+            </article>
+          </div>
+
+          <div class="run-row">
+            <span class="run-meta" id="handoffMeta">未記録</span>
+          </div>
+        </section>
+
+        <section class="workspace-band" aria-labelledby="historyTitle">
+          <div class="section-head">
+            <div>
+              <p class="eyebrow">履歴</p>
+              <h2 id="historyTitle">記録済みの比較</h2>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="secondary-button" id="exportHistory">JSONを書き出し</button>
+              <button type="button" class="danger-button" id="clearHistory">履歴を消去</button>
+            </div>
+          </div>
+
+          <div class="stats-row" id="statsRow"></div>
+          <div class="history-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>時刻</th>
+                  <th>勝者</th>
+                  <th>プロンプト</th>
+                  <th>候補A</th>
+                  <th>候補B</th>
+                  <th>応答時間</th>
+                  <th>Codex評価</th>
+                </tr>
+              </thead>
+              <tbody id="historyBody">
+                <tr>
+                  <td colspan="7">履歴はまだありません。</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
