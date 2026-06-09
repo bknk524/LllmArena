@@ -131,6 +131,13 @@
                 <select id="samplePromptSelect"></select>
               </label>
               <button type="button" class="secondary-button" id="loadSamplePrompt">読み込み</button>
+              <label class="run-mode-field">
+                <span>実行モード</span>
+                <select id="runMode">
+                  <option value="parallel">同時</option>
+                  <option value="sequential">逐次</option>
+                </select>
+              </label>
               <label class="timeout-field">
                 <span>タイムアウト(ms)</span>
                 <input type="number" id="timeoutMs" min="1000" max="600000" step="1000">
@@ -188,7 +195,7 @@
         </section>
 
         <section class="workspace-band" aria-labelledby="handoffTitle">
-          <div class="section-head">
+          <div class="section-head section-head-stacked">
             <div>
               <p class="eyebrow">Codex評価</p>
               <h2 id="handoffTitle">引き継ぎ後の比較</h2>
@@ -196,6 +203,12 @@
             <div class="toolbar">
               <button type="button" class="secondary-button" id="reflectLeftHandoff">左結果を反映</button>
               <button type="button" class="secondary-button" id="reflectRightHandoff">右結果を反映</button>
+              <button type="button" class="secondary-button" id="reflectAllHandoff">A/Bを反映</button>
+              <label class="toggle-row">
+                <input type="checkbox" id="autoCodexEvalAfterCompare">
+                <span>比較後に自動採点</span>
+              </label>
+              <button type="button" class="secondary-button" id="runAutoEval">一括Codex採点</button>
               <button type="button" class="secondary-button" id="exportEvalJob">評価ジョブを書き出し</button>
               <button type="button" class="secondary-button" id="importEvalResult">評価結果を取り込み</button>
               <button type="button" class="primary-button" id="saveHandoffEval">Codex評価を記録</button>
@@ -492,13 +505,14 @@
                   <th>プロンプト</th>
                   <th>候補A</th>
                   <th>候補B</th>
+                  <th>モード</th>
                   <th>応答時間</th>
                   <th>Codex評価</th>
                 </tr>
               </thead>
               <tbody id="historyBody">
                 <tr>
-                  <td colspan="7">履歴はまだありません。</td>
+                  <td colspan="8">履歴はまだありません。</td>
                 </tr>
               </tbody>
             </table>

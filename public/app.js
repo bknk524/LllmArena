@@ -101,6 +101,8 @@ const codexRubric = [
 
 const defaultState = {
   blindMode: true,
+  autoCodexEvalAfterCompare: false,
+  runMode: "parallel",
   timeoutMs: 120000,
   systemPrompt: "あなたは正確で役に立つアシスタントです。",
   userPrompt: "",
@@ -127,6 +129,7 @@ const defaultState = {
 const candidateEls = [...document.querySelectorAll("[data-candidate]")];
 const responseEls = [...document.querySelectorAll("[data-slot]")];
 const blindModeEl = document.querySelector("#blindMode");
+const runModeEl = document.querySelector("#runMode");
 const timeoutEl = document.querySelector("#timeoutMs");
 const samplePromptSelectEl = document.querySelector("#samplePromptSelect");
 const systemPromptEl = document.querySelector("#systemPrompt");
@@ -142,20 +145,27 @@ const historyBodyEl = document.querySelector("#historyBody");
 const statsRowEl = document.querySelector("#statsRow");
 const exportButton = document.querySelector("#exportHistory");
 const clearButton = document.querySelector("#clearHistory");
+const voteButtons = [...document.querySelectorAll("[data-vote]")];
 const handoffEls = [...document.querySelectorAll("[data-handoff]")];
 const reflectLeftHandoffButton = document.querySelector("#reflectLeftHandoff");
 const reflectRightHandoffButton = document.querySelector("#reflectRightHandoff");
+const reflectAllHandoffButton = document.querySelector("#reflectAllHandoff");
+const autoCodexEvalAfterCompareEl = document.querySelector("#autoCodexEvalAfterCompare");
+const runAutoEvalButton = document.querySelector("#runAutoEval");
 const exportEvalJobButton = document.querySelector("#exportEvalJob");
 const importEvalResultButton = document.querySelector("#importEvalResult");
 const evalResultFileEl = document.querySelector("#evalResultFile");
 const saveHandoffEvalButton = document.querySelector("#saveHandoffEval");
 const handoffMetaEl = document.querySelector("#handoffMeta");
+const codexEvalButtons = [...document.querySelectorAll("[data-run-codex-eval]")];
 
 let state = loadState();
 let history = loadHistory();
 let currentRun = null;
 let currentAbort = null;
 let runTimer = null;
+let isAutoEvaluationRunning = false;
+let currentRunCancelled = false;
 
 populateSamplePrompts();
 renderState();
@@ -167,6 +177,17 @@ handoffEls.forEach((_, index) => updateRubricTotal(index));
 function bindEvents() {
   blindModeEl.addEventListener("change", () => {
     state.blindMode = blindModeEl.checked;
+    persistState();
+  });
+
+  autoCodexEvalAfterCompareEl.addEventListener("change", () => {
+    state.autoCodexEvalAfterCompare = autoCodexEvalAfterCompareEl.checked;
+    persistState();
+  });
+
+  runModeEl.addEventListener("change", () => {
+    state.runMode = normalizeRunMode(runModeEl.value);
+    runModeEl.value = state.runMode;
     persistState();
   });
 
@@ -233,7 +254,7 @@ function bindEvents() {
     renderResults();
   });
 
-  document.querySelectorAll("[data-vote]").forEach((button) => {
+  voteButtons.forEach((button) => {
     button.addEventListener("click", () => recordVote(button.dataset.vote));
   });
 
@@ -241,6 +262,8 @@ function bindEvents() {
   clearButton.addEventListener("click", clearHistory);
   reflectLeftHandoffButton.addEventListener("click", () => setHandoffFromSlot("left"));
   reflectRightHandoffButton.addEventListener("click", () => setHandoffFromSlot("right"));
+  reflectAllHandoffButton.addEventListener("click", () => reflectAllHandoffs());
+  runAutoEvalButton.addEventListener("click", () => runAutomatedCodexEvaluation());
   exportEvalJobButton.addEventListener("click", exportEvaluationJob);
   importEvalResultButton.addEventListener("click", () => evalResultFileEl.click());
   evalResultFileEl.addEventListener("change", importEvaluationResultFile);
@@ -294,6 +317,8 @@ function loadSelectedSamplePrompt() {
 
 function renderState() {
   blindModeEl.checked = state.blindMode;
+  autoCodexEvalAfterCompareEl.checked = state.autoCodexEvalAfterCompare;
+  runModeEl.value = normalizeRunMode(state.runMode);
   timeoutEl.value = state.timeoutMs;
   systemPromptEl.value = state.systemPrompt;
   userPromptEl.value = state.userPrompt;
@@ -375,6 +400,8 @@ async function runComparison() {
 
   state = {
     blindMode: blindModeEl.checked,
+    autoCodexEvalAfterCompare: autoCodexEvalAfterCompareEl.checked,
+    runMode: normalizeRunMode(runModeEl.value),
     timeoutMs: readNumber(timeoutEl.value, 1000, 600000, defaultState.timeoutMs),
     systemPrompt: systemPromptEl.value,
     userPrompt: prompt,
@@ -391,12 +418,10 @@ async function runComparison() {
     prompt,
     systemPrompt: state.systemPrompt,
     candidates,
+    runMode: state.runMode,
     slotMap,
     revealed: !state.blindMode,
-    results: [
-      { status: "pending", content: "実行中..." },
-      { status: "pending", content: "実行中..." }
-    ],
+    results: initialResultsForRunMode(state.runMode),
     vote: null,
     winner: null,
     handoffSources: [null, null],
@@ -405,69 +430,155 @@ async function runComparison() {
   };
 
   currentAbort = new AbortController();
+  currentRunCancelled = false;
   setRunning(true);
   resetHandoffForm();
   renderResults();
 
   const startedAt = Date.now();
   runTimer = setInterval(() => {
-    runMetaEl.textContent = `実行中 ${formatMs(Date.now() - startedAt)}`;
+    runMetaEl.textContent = `${runModeText(state.runMode)} ${formatMs(Date.now() - startedAt)}`;
   }, 250);
 
-  setStatus("比較を実行中...", "busy");
+  setStatus(`${runModeText(state.runMode)}で比較を実行中...`, "busy");
 
   try {
-    const settled = await Promise.allSettled(
-      candidates.map((candidate) =>
-        postJson(
-          "/api/chat",
-          {
-            ...candidate,
-            timeoutMs: state.timeoutMs,
-            messages
-          },
-          currentAbort.signal
-        )
-      )
-    );
-
-    currentRun.results = settled.map((item) => {
-      if (item.status === "fulfilled") {
-        return {
-          status: "fulfilled",
-          ...item.value
-        };
-      }
-
-      return {
-        status: "rejected",
-        content: item.reason?.message || "リクエストに失敗しました",
-        durationMs: null,
-        completionTokens: null,
-        totalTokens: null
-      };
-    });
+    if (state.runMode === "sequential") {
+      await runSequentialComparison(candidates, messages);
+    } else {
+      await runParallelComparison(candidates, messages);
+    }
 
     const failed = currentRun.results.filter((result) => result.status === "rejected").length;
-    setStatus(failed ? `${failed}件の実行に失敗しました` : "比較が完了しました", failed ? "error" : "ready");
+    setStatus(
+      currentRunCancelled
+        ? "実行をキャンセルしました"
+        : failed
+          ? `${failed}件の実行に失敗しました`
+          : `${runModeText(currentRun.runMode)}で比較が完了しました`,
+      currentRunCancelled || failed ? "error" : "ready"
+    );
   } catch (error) {
     setStatus(error.message, "error");
   } finally {
     setRunning(false);
     renderResults();
+    if (
+      !currentRunCancelled &&
+      state.autoCodexEvalAfterCompare &&
+      currentRun?.results.some((result) => result.status === "fulfilled")
+    ) {
+      await runAutomatedCodexEvaluation({ triggeredByComparison: true });
+    }
   }
 }
 
 function cancelRun() {
   if (!currentAbort) return;
+  currentRunCancelled = true;
   currentAbort.abort();
   setStatus("実行をキャンセルしました", "error");
   setRunning(false);
 }
 
+function initialResultsForRunMode(runMode) {
+  if (runMode === "sequential") {
+    return [
+      { status: "pending", content: "実行待ち..." },
+      { status: "pending", content: "実行待ち..." }
+    ];
+  }
+
+  return [
+    { status: "pending", content: "実行中..." },
+    { status: "pending", content: "実行中..." }
+  ];
+}
+
+async function runParallelComparison(candidates, messages) {
+  const settled = await Promise.allSettled(candidates.map((candidate) => runCandidateRequest(candidate, messages)));
+  currentRun.results = settled.map((item) => {
+    if (item.status === "fulfilled") {
+      return fulfilledRunResult(item.value);
+    }
+    return rejectedRunResult(item.reason);
+  });
+}
+
+async function runSequentialComparison(candidates, messages) {
+  for (const [index, candidate] of candidates.entries()) {
+    if (currentRunCancelled) {
+      markRemainingResultsCancelled(index);
+      break;
+    }
+
+    currentRun.results[index] = { status: "pending", content: `候補${labelFor(index)}を実行中...` };
+    setStatus(`候補${labelFor(index)}を実行中...`, "busy");
+    renderResults();
+
+    try {
+      const result = await runCandidateRequest(candidate, messages);
+      currentRun.results[index] = fulfilledRunResult(result);
+    } catch (error) {
+      currentRun.results[index] = rejectedRunResult(error);
+      if (currentRunCancelled || error.name === "AbortError") {
+        markRemainingResultsCancelled(index + 1);
+        break;
+      }
+    }
+
+    renderResults();
+  }
+}
+
+function runCandidateRequest(candidate, messages) {
+  return postJson(
+    "/api/chat",
+    {
+      ...candidate,
+      timeoutMs: state.timeoutMs,
+      messages
+    },
+    currentAbort?.signal
+  );
+}
+
+function fulfilledRunResult(value) {
+  return {
+    status: "fulfilled",
+    ...value
+  };
+}
+
+function rejectedRunResult(error) {
+  return {
+    status: "rejected",
+    content: currentRunCancelled ? "実行をキャンセルしました" : error?.message || "リクエストに失敗しました",
+    durationMs: null,
+    completionTokens: null,
+    totalTokens: null
+  };
+}
+
+function markRemainingResultsCancelled(startIndex) {
+  currentRun.results = currentRun.results.map((result, index) => {
+    if (index < startIndex || result.status !== "pending") return result;
+    return {
+      status: "rejected",
+      content: "実行をキャンセルしました",
+      durationMs: null,
+      completionTokens: null,
+      totalTokens: null
+    };
+  });
+}
+
 function setRunning(isRunning) {
   runButton.disabled = isRunning;
   cancelButton.disabled = !isRunning;
+  runModeEl.disabled = isRunning || isAutoEvaluationRunning;
+  updateVoteButtons();
+  updateAutomationButtons();
   if (!isRunning) {
     currentAbort = null;
     clearInterval(runTimer);
@@ -479,6 +590,8 @@ function setRunning(isRunning) {
 function renderResults() {
   const hasRun = Boolean(currentRun);
   revealButton.disabled = !hasRun || currentRun.revealed;
+  updateVoteButtons();
+  updateAutomationButtons();
 
   responseEls.forEach((responseEl, slotIndex) => {
     const heading = responseEl.querySelector("h3");
@@ -531,6 +644,11 @@ function recordVote(vote) {
     return;
   }
 
+  if (!isCurrentRunComplete()) {
+    setStatus("比較の完了後に評価してください", "error");
+    return;
+  }
+
   currentRun.revealed = true;
   currentRun.vote = vote;
 
@@ -549,11 +667,37 @@ function recordVote(vote) {
   setStatus("評価を記録しました", "ready");
 }
 
+function isCurrentRunComplete() {
+  return Boolean(currentRun) && currentRun.results.every((result) => result.status !== "pending");
+}
+
+function updateVoteButtons() {
+  const canVote = isCurrentRunComplete();
+  voteButtons.forEach((button) => {
+    button.disabled = !canVote;
+  });
+}
+
+function updateAutomationButtons() {
+  const canUseCompletedRun = isCurrentRunComplete() && !isAutoEvaluationRunning;
+  reflectAllHandoffButton.disabled = !canUseCompletedRun;
+  runAutoEvalButton.disabled = !canUseCompletedRun;
+  saveHandoffEvalButton.disabled = isAutoEvaluationRunning;
+  autoCodexEvalAfterCompareEl.disabled = isAutoEvaluationRunning;
+  runModeEl.disabled = isAutoEvaluationRunning || Boolean(currentAbort);
+  codexEvalButtons.forEach((button) => {
+    button.disabled = isAutoEvaluationRunning;
+  });
+  if (!currentAbort) {
+    runButton.disabled = isAutoEvaluationRunning;
+  }
+}
+
 function renderHistory() {
   statsRowEl.replaceChildren(...historyStats());
 
   if (history.length === 0) {
-    historyBodyEl.innerHTML = '<tr><td colspan="7">履歴はまだありません。</td></tr>';
+    historyBodyEl.replaceChildren(emptyHistoryRow());
     return;
   }
 
@@ -566,6 +710,7 @@ function renderHistory() {
         td(entry.prompt, "prompt-cell"),
         td(modelText(entry.candidates[0])),
         td(modelText(entry.candidates[1])),
+        td(runModeText(entry.runMode)),
         td(latencyText(entry)),
         td(codexEvalText(entry))
       );
@@ -594,19 +739,36 @@ function historyStats() {
   const evaluations = history.flatMap((entry) => codexEvaluationsForEntry(entry));
   const avgIntent = averageScore(evaluations, "intent");
   const avgProgress = averageScore(evaluations, "progress");
-  const avgRubricTotal = averageRubricTotal(evaluations);
+  const avgRubric = averageRubricTotal(evaluations);
+  const modeCounts = history.reduce(
+    (memo, entry) => {
+      memo[normalizeRunMode(entry.runMode)] += 1;
+      return memo;
+    },
+    { parallel: 0, sequential: 0 }
+  );
 
   return [
     statChip(`${history.length}件`),
     statChip(`A ${counts.a}`),
     statChip(`B ${counts.b}`),
     statChip(`引き分け ${counts.tie}`),
+    statChip(`同時 ${modeCounts.parallel}`),
+    statChip(`逐次 ${modeCounts.sequential}`),
     statChip(avgDuration ? `平均 ${formatMs(avgDuration)}` : "平均 --"),
     statChip(`Codex評価 ${evaluations.length}`),
-    statChip(avgRubricTotal ? `1000点 ${Math.round(avgRubricTotal)}` : "1000点 --"),
+    statChip(avgRubric ? `1000点 ${Math.round(avgRubric)}` : "1000点 --"),
     statChip(avgIntent ? `意図 ${avgIntent.toFixed(1)}` : "意図 --"),
     statChip(avgProgress ? `進捗 ${avgProgress.toFixed(1)}` : "進捗 --")
   ];
+}
+
+function emptyHistoryRow() {
+  const row = document.createElement("tr");
+  const cell = td("履歴はまだありません。");
+  cell.colSpan = 8;
+  row.append(cell);
+  return row;
 }
 
 function statChip(text) {
@@ -666,6 +828,49 @@ function setHandoffFromSlot(slot, options = {}) {
   }
 }
 
+function reflectAllHandoffs(options = {}) {
+  if (!currentRun) {
+    setStatus("先に比較を実行してください", "error");
+    return 0;
+  }
+
+  if (!isCurrentRunComplete()) {
+    setStatus("比較の完了後に反映してください", "error");
+    return 0;
+  }
+
+  let reflected = 0;
+  currentRun.results.forEach((result, candidateIndex) => {
+    const content = String(result.content || "").trim();
+    if (result.status !== "fulfilled" || !content) return;
+    if (options.preserveExisting && handoffField(candidateIndex, "prompt").value.trim()) return;
+
+    handoffField(candidateIndex, "prompt").value = content;
+    currentRun.handoffSources[candidateIndex] = {
+      slot: slotForCandidate(candidateIndex),
+      candidateIndex,
+      model: currentRun.candidates[candidateIndex].model
+    };
+    reflected += 1;
+  });
+
+  handoffMetaEl.textContent = reflected ? `候補A/Bへ反映 ${reflected}件` : "反映なし";
+  if (!options.silent) {
+    setStatus(
+      reflected ? `候補A/Bの引き継ぎ欄に${reflected}件反映しました` : "反映できる完了済み結果がありません",
+      reflected ? "ready" : "error"
+    );
+  }
+  return reflected;
+}
+
+function slotForCandidate(candidateIndex) {
+  const slotIndex = currentRun?.slotMap?.findIndex((index) => index === candidateIndex);
+  if (slotIndex === 0) return "left";
+  if (slotIndex === 1) return "right";
+  return "manual";
+}
+
 async function copyHandoffPrompt(index) {
   const promptEl = handoffField(index, "prompt");
   const text = promptEl.value.trim();
@@ -703,19 +908,23 @@ async function copyCodexEvaluationPrompt(index) {
   }
 }
 
-async function runCodexEvaluation(index) {
+async function runCodexEvaluation(index, options = {}) {
   const handoffPrompt = handoffField(index, "prompt").value.trim();
   if (!handoffPrompt) {
-    setStatus(`候補${labelFor(index)}のCodexに渡した文章を入力してください`, "error");
-    handoffField(index, "prompt").focus();
-    return;
+    if (!options.silent) {
+      setStatus(`候補${labelFor(index)}のCodexに渡した文章を入力してください`, "error");
+      handoffField(index, "prompt").focus();
+    }
+    return { ok: false, error: `候補${labelFor(index)}のCodexに渡した文章を入力してください` };
   }
 
   const button = document.querySelector(`[data-run-codex-eval="${index}"]`);
   const previousText = button.textContent;
   button.disabled = true;
   button.textContent = "採点中...";
-  setStatus(`候補${labelFor(index)}をCodexで採点中...`, "busy");
+  if (!options.silent) {
+    setStatus(`候補${labelFor(index)}をCodexで採点中...`, "busy");
+  }
 
   try {
     const data = await postJson("/api/codex-evaluate", {
@@ -723,12 +932,77 @@ async function runCodexEvaluation(index) {
       timeoutMs: 900000
     });
     applyEvaluationResult(index, data.result);
-    setStatus(`候補${labelFor(index)}のCodex採点が完了しました (${formatMs(data.durationMs)})`, "ready");
+    if (!options.silent) {
+      setStatus(`候補${labelFor(index)}のCodex採点が完了しました (${formatMs(data.durationMs)})`, "ready");
+    }
+    return { ok: true, durationMs: data.durationMs };
   } catch (error) {
-    setStatus(error.message, "error");
+    if (!options.silent) {
+      setStatus(error.message, "error");
+    }
+    return { ok: false, error: error.message };
   } finally {
     button.disabled = false;
     button.textContent = previousText;
+    updateAutomationButtons();
+  }
+}
+
+async function runAutomatedCodexEvaluation(options = {}) {
+  if (!currentRun) {
+    setStatus("先に比較を実行してください", "error");
+    return;
+  }
+
+  if (!isCurrentRunComplete()) {
+    setStatus("比較の完了後に一括採点してください", "error");
+    return;
+  }
+
+  reflectAllHandoffs({ silent: true, preserveExisting: true });
+  const targets = [0, 1].filter((index) => handoffField(index, "prompt").value.trim());
+  if (!targets.length) {
+    setStatus("採点できる引き継ぎ文がありません", "error");
+    return;
+  }
+
+  const failures = [];
+  let completed = 0;
+
+  isAutoEvaluationRunning = true;
+  updateAutomationButtons();
+
+  try {
+    for (const index of targets) {
+      handoffMetaEl.textContent = `自動採点 ${completed + 1}/${targets.length}: 候補${labelFor(index)}`;
+      setStatus(`候補${labelFor(index)}をCodexで自動採点中...`, "busy");
+      const result = await runCodexEvaluation(index, { silent: true });
+      if (result.ok) {
+        completed += 1;
+      } else {
+        failures.push(result.error);
+      }
+    }
+
+    if (completed) {
+      const savedCount = saveHandoffEvaluation({ silent: true, allowMissingOutcome: true });
+      handoffMetaEl.textContent = savedCount ? `自動評価を記録済み ${savedCount}件` : "自動評価の記録なし";
+    }
+
+    if (failures.length) {
+      setStatus(`自動採点は${completed}件完了、${failures.length}件失敗しました`, "error");
+      return;
+    }
+
+    setStatus(
+      options.triggeredByComparison
+        ? `比較後の自動採点を記録しました (${completed}件)`
+        : `一括Codex採点を記録しました (${completed}件)`,
+      "ready"
+    );
+  } finally {
+    isAutoEvaluationRunning = false;
+    updateAutomationButtons();
   }
 }
 
@@ -967,25 +1241,29 @@ async function copyTextWithFallback(text) {
   scratch.remove();
 }
 
-function saveHandoffEvaluation() {
+function saveHandoffEvaluation(options = {}) {
   if (!currentRun) {
     setStatus("先に比較を実行してください", "error");
-    return;
+    return 0;
   }
 
-  const evaluations = [0, 1].map((index) => readHandoffEvaluation(index));
+  const evaluations = [0, 1].map((index) => readHandoffEvaluation(index, options));
   const invalid = evaluations.find((evaluation) => evaluation.error);
   if (invalid) {
-    setStatus(invalid.error, "error");
-    invalid.focusEl.focus();
-    return;
+    if (!options.silent) {
+      setStatus(invalid.error, "error");
+      invalid.focusEl.focus();
+    }
+    return 0;
   }
 
   const filledCount = evaluations.filter(Boolean).length;
   if (!filledCount) {
-    setStatus("候補Aまたは候補BのCodex評価を入力してください", "error");
-    handoffField(0, "prompt").focus();
-    return;
+    if (!options.silent) {
+      setStatus("候補Aまたは候補BのCodex評価を入力してください", "error");
+      handoffField(0, "prompt").focus();
+    }
+    return 0;
   }
 
   currentRun.codexEvaluations = evaluations;
@@ -994,10 +1272,13 @@ function saveHandoffEvaluation() {
   saveHistory();
   renderHistory();
   handoffMetaEl.textContent = `記録済み ${filledCount}件`;
-  setStatus("候補別のCodex引き継ぎ評価を記録しました", "ready");
+  if (!options.silent) {
+    setStatus("候補別のCodex引き継ぎ評価を記録しました", "ready");
+  }
+  return filledCount;
 }
 
-function readHandoffEvaluation(index) {
+function readHandoffEvaluation(index, options = {}) {
   const promptEl = handoffField(index, "prompt");
   const outcomeEl = handoffField(index, "outcome");
   const notesEl = handoffField(index, "notes");
@@ -1015,9 +1296,15 @@ function readHandoffEvaluation(index) {
     return { error: `候補${labelFor(index)}のCodexに渡した文章を入力してください`, focusEl: promptEl };
   }
 
-  if (!outcome) {
+  if (options.allowMissingOutcome && !outcome && !rubric.hasInput && !notes && riskFlags.length === 0) {
+    return null;
+  }
+
+  if (!outcome && !(options.allowMissingOutcome && rubric.hasInput)) {
     return { error: `候補${labelFor(index)}のCodex結果を入力してください`, focusEl: outcomeEl };
   }
+
+  const hasManualScores = Boolean(outcome || notes || riskFlags.length);
 
   return {
     createdAt: new Date().toISOString(),
@@ -1029,12 +1316,14 @@ function readHandoffEvaluation(index) {
     candidateIndex: index,
     handoffPrompt: prompt,
     codexOutcome: outcome,
-    scores: {
-      intent: readNumber(handoffField(index, "intent").value, 1, 5, 3),
-      progress: readNumber(handoffField(index, "progress").value, 1, 5, 3),
-      constraint: readNumber(handoffField(index, "constraint").value, 1, 5, 3),
-      correction: readNumber(handoffField(index, "correction").value, 1, 5, 3)
-    },
+    scores: hasManualScores
+      ? {
+          intent: readNumber(handoffField(index, "intent").value, 1, 5, 3),
+          progress: readNumber(handoffField(index, "progress").value, 1, 5, 3),
+          constraint: readNumber(handoffField(index, "constraint").value, 1, 5, 3),
+          correction: readNumber(handoffField(index, "correction").value, 1, 5, 3)
+        }
+      : {},
     riskFlags,
     notes,
     rubric: {
@@ -1072,6 +1361,7 @@ function makeHistoryEntry(run) {
     id: run.id,
     createdAt: run.createdAt,
     prompt: run.prompt,
+    runMode: normalizeRunMode(run.runMode),
     winner: run.winner,
     displayVote: run.vote,
     candidates: run.candidates.map((candidate) => ({
@@ -1189,7 +1479,7 @@ function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(STATE_KEY) || "null");
     if (!saved) return structuredClone(defaultState);
-    return {
+    const nextState = {
       ...structuredClone(defaultState),
       ...saved,
       candidates: [0, 1].map((index) => ({
@@ -1198,6 +1488,8 @@ function loadState() {
         apiKey: ""
       }))
     };
+    nextState.runMode = normalizeRunMode(nextState.runMode);
+    return nextState;
   } catch {
     return structuredClone(defaultState);
   }
@@ -1260,6 +1552,14 @@ function labelFor(index) {
 
 function providerText(provider) {
   return provider === "ollama" ? "Ollama" : "OpenAI互換";
+}
+
+function normalizeRunMode(value) {
+  return value === "sequential" ? "sequential" : "parallel";
+}
+
+function runModeText(value) {
+  return normalizeRunMode(value) === "sequential" ? "逐次" : "同時";
 }
 
 function winnerText(entry) {

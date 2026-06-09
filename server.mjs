@@ -53,7 +53,7 @@ createServer(async (req, res) => {
       return sendJson(res, 405, { error: "許可されていないメソッドです" });
     }
 
-    return serveStatic(url.pathname, req, res);
+    return await serveStatic(url.pathname, req, res);
   } catch (error) {
     const status = error.statusCode || 500;
     return sendJson(res, status, { error: error.message || "予期しないサーバーエラーが発生しました" });
@@ -86,7 +86,7 @@ async function readJson(req) {
 }
 
 async function serveStatic(pathname, req, res) {
-  const requestedPath = pathname === "/" ? "/index.html" : decodeURIComponent(pathname);
+  const requestedPath = decodeStaticPathname(pathname);
   const filePath = resolve(publicDir, `.${requestedPath}`);
   const relPath = relative(publicDir, filePath);
 
@@ -110,6 +110,19 @@ async function serveStatic(pathname, req, res) {
   }
 
   createReadStream(filePath).pipe(res);
+}
+
+function decodeStaticPathname(pathname) {
+  if (pathname === "/") {
+    return "/index.html";
+  }
+
+  // URLの壊れたパーセントエンコードでプロセスを落とさず、HTTPエラーとして扱う。
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    throw httpError(400, "URLのエンコードが不正です");
+  }
 }
 
 async function listModels(config = {}) {
@@ -269,12 +282,18 @@ function normalizeMessages(messages) {
     throw httpError(400, "メッセージを指定してください");
   }
 
-  return messages
+  const normalized = messages
     .map((message) => ({
       role: ["system", "user", "assistant"].includes(message.role) ? message.role : "user",
       content: String(message.content || "").trim()
     }))
     .filter((message) => message.content);
+
+  if (!normalized.length) {
+    throw httpError(400, "メッセージ本文を入力してください");
+  }
+
+  return normalized;
 }
 
 function cleanBaseUrl(value) {

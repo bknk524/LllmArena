@@ -152,6 +152,16 @@ textarea:focus {
   margin-bottom: 18px;
 }
 
+.section-head-stacked {
+  align-items: flex-start;
+  flex-direction: column;
+}
+
+.section-head-stacked .toolbar {
+  justify-content: flex-start;
+  width: 100%;
+}
+
 .toolbar,
 .run-row,
 .vote-row,
@@ -166,6 +176,7 @@ textarea:focus {
 }
 
 .toggle-row,
+.run-mode-field,
 .timeout-field {
   display: flex;
   align-items: center;
@@ -183,6 +194,10 @@ textarea:focus {
 
 .timeout-field input {
   width: 150px;
+}
+
+.run-mode-field select {
+  width: 110px;
 }
 
 .prompt-tools {
@@ -471,7 +486,7 @@ label span {
 
 table {
   width: 100%;
-  min-width: 1080px;
+  min-width: 1160px;
   border-collapse: collapse;
 }
 
@@ -562,6 +577,8 @@ tr:last-child td {
   .vote-row button,
   .sample-field,
   .sample-field select,
+  .run-mode-field,
+  .run-mode-field select,
   .timeout-field,
   .timeout-field input {
     width: 100%;
